@@ -1,17 +1,62 @@
-﻿<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>bzfy blog</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/app.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="bzfy 的个人博客，收录机器学习实验、编程项目和技术文章。">
+  <title>bzfy · 个人博客</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='22' cy='10' r='7' fill='%23ed542e'/%3E%3Cpath d='M1 28 13 7 25 28Z' fill='%231f2121'/%3E%3C/svg%3E">
+  <script>
+    try {
+      if (localStorage.getItem("bzfy-theme") === "dark") document.documentElement.dataset.theme = "dark";
+    } catch {}
+  </script>
+  <link rel="stylesheet" href="./css/app.css">
+  <script defer src="./js/featured.js"></script>
+  <script defer src="./js/reader.js"></script>
+  <script defer src="./js/landscape.js"></script>
+  <script defer src="./js/app.js"></script>
+  <style>
+    #intro {
+      position:fixed; inset:0; z-index:9999; display:grid; place-content:center;
+      background:var(--paper); color:var(--ink); pointer-events:none;
+      animation:intro-out 240ms ease 620ms both;
+    }
+    #intro svg { width:min(210px,58vw); overflow:visible }
+    #intro circle { fill:var(--sun); animation:sunrise 550ms ease-out both }
+    #intro path { stroke-dasharray:1; animation:trace-ridge 520ms ease-in-out both }
+    #intro path:nth-child(2) { animation-delay:55ms; opacity:.6 }
+    #intro path:nth-child(3) { animation-delay:100ms; opacity:.3 }
+    #intro b { text-align:center; font:italic bold 44px/1.3 Georgia,serif; letter-spacing:-.07em }
+    @keyframes sunrise { from { opacity:0; transform:translateY(20px) } }
+    @keyframes trace-ridge { from { stroke-dashoffset:1 } to { stroke-dashoffset:0 } }
+    @keyframes intro-out { to { opacity:0; visibility:hidden } }
+    @media (prefers-reduced-motion:reduce), print { #intro { display:none } }
+  </style>
 </head>
 <body>
-  <div class="grain"></div>
+  <div id="intro" aria-hidden="true">
+    <svg viewBox="0 0 210 76">
+      <circle cx="135" cy="32" r="23"/>
+      <g fill="var(--paper)" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
+        <path pathLength="1" d="M2 62L35 55 50 44 62 48 86 22 94 28 105 17 127 46 140 40 160 54 174 51 208 62"/>
+        <path pathLength="1" d="M12 66L37 59 51 50 63 54 86 30 95 36 105 25 126 52 140 46 160 59 173 56 198 66"/>
+        <path pathLength="1" d="M23 70L52 56 64 60 86 38 96 44 105 33 125 58 140 52 160 64 172 61 187 70"/>
+      </g>
+    </svg>
+    <b>bzfy</b>
+  </div>
+  <script>
+    {
+      const intro = document.getElementById("intro");
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) intro.remove();
+      else {
+        intro.onanimationend = event => { if (event.target === intro) intro.remove(); };
+        setTimeout(() => intro.remove(), 1500);
+      }
+    }
+  </script>
   <div id="app"></div>
-  <script src="./js/app.js" defer></script>
+  <noscript>请启用 JavaScript 浏览本站，或访问 <a href="https://github.com/bzfy">bzfy 的 GitHub 主页</a>。</noscript>
 </body>
 </html>

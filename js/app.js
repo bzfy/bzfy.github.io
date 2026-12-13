@@ -1,811 +1,342 @@
 (() => {
-  const REPO_OWNER = "bzfy";
-  const REPO_NAME = "bzfy.github.io";
-  const REPO_BRANCH = "bzfy";
-  const PAGE_BASE = "https://bzfy.github.io";
-  const START_DATE = "2021-01-01";
-  const INTRO_SESSION_KEY = "bzfy_intro_played_v1";
-  const BOOT_SESSION_KEY = "bzfy_boot_done_v1";
-  const BOOT_MIN_MS = 950;
-
+  "use strict";
+  const owner = "bzfy";
+  const branch = "bzfy";
+  const profile = "https://github.com/" + owner;
+  const repo = owner + ".github.io";
+  const api = "https://api.github.com";
   const app = document.getElementById("app");
-  if (!app) return;
+  const post = window.featuredPost;
+  const articleHash = "#/read?path=" + encodeURIComponent(post.path);
+  const getTitle = file => file.split("/").pop().replace(/\.md$/i, "");
+  const esc = text => String(text).replace(/[&<>"']/g, c =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const encode = path => path.split("/").map(encodeURIComponent).join("/");
+  const external = 'target="_blank" rel="noopener noreferrer"';
+  const validPath = path => path.length < 1024 && !/[\x00-\x1f\\]/.test(path) &&
+    path.split("/").every(item => item && item !== ".." && item !== ".");
+  const featured = [
+    { name: "DDPM", language: "Jupyter Notebook", description: "从噪声生成图像，比较扩散模型与流匹配。", glyph: "noise" },
+    { name: "DQN", language: "Python", description: "让智能体在方格世界里学会寻找路径。", glyph: "path" },
+    { name: "Crossword-Toolkit", language: "Python", description: "读取 LaTeX 填字谜，按词典补全网格。", glyph: "grid" }
+  ];
+  const offlineFiles = [
+    post.path, "css/app.css", "css/showcase.css", "css/style.css",
+    "js/app.js", "js/click.js", "js/tools.js", "js/landscape.js", "js/reader.js", "js/featured.js",
+    "src/main.ts", "_layouts/default.html", ".github/workflows/jekyll-gh-pages.yml",
+    "index.html", "README.md", "showcase.html", "styles.css", "vue.config.js", "_config.yml"
+  ];
 
-  let runtimeTimer = null;
-  let requestSeq = 0;
-  let activeView = "";
-  let bgMotionBound = false;
-  let introInitialized = false;
-
-  const contentsState = {
-    loading: false,
-    error: "",
-    keyword: "",
-    currentPath: "",
-    items: [],
-    els: {
-      pathCurrent: null,
-      backBtn: null,
-      input: null,
-      listWrap: null,
-      stateBox: null,
-    },
+  const icons = {
+    right: '<path d="M3 12h17m-7-7 7 7-7 7"/>',
+    back: '<path d="M21 12H4m7-7-7 7 7 7"/>',
+    up: '<path d="M12 21V4M5 11l7-7 7 7"/>',
+    out: '<path d="m5 19 14-14M6 5h13v13"/>',
+    search: '<circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/>',
+    moon: '<path d="M20.6 14.2A9 9 0 0 1 9.8 3.4 9 9 0 1 0 20.6 14.2Z"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/>',
+    github: '<path fill="currentColor" stroke="none" d="M12 .8A11.4 11.4 0 0 0 8.4 23c.57.1.78-.24.78-.55l-.01-2.13c-3.19.69-3.86-1.36-3.86-1.36-.52-1.32-1.27-1.68-1.27-1.68-1.04-.72.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.02 1.75 2.68 1.25 3.33.96.1-.74.4-1.25.73-1.54-2.55-.29-5.22-1.27-5.22-5.65 0-1.25.45-2.27 1.18-3.07-.12-.29-.51-1.45.11-3.02 0 0 .97-.31 3.15 1.17A11.1 11.1 0 0 1 12 6.24c.97 0 1.94.13 2.85.38 2.18-1.48 3.14-1.17 3.14-1.17.63 1.57.23 2.73.12 3.02.74.8 1.18 1.82 1.18 3.07 0 4.39-2.68 5.36-5.23 5.64.41.36.78 1.06.78 2.13v3.14c0 .31.21.65.79.55A11.4 11.4 0 0 0 12 .8Z"/>',
+    shuffle: '<path d="M4 10a8 8 0 0 1 13.9-3.5L20 9m0-5v5h-5M20 14a8 8 0 0 1-14 3.5L4 15m0 5v-5h5"/>',
+    folder: '<path d="M2 19V5h7l2 2h11v12H2Z"/>',
+    file: '<path d="M5 3h9l5 5v13H5zM14 3v5h5"/>',
+    star: '<path d="m12 2 3 6.5 7 1-5 5 1 7-6-3.5-6 3.5 1-7-5-5 7-1z"/>',
+    fork: '<circle cx="6" cy="4" r="2"/><circle cx="18" cy="4" r="2"/><circle cx="12" cy="20" r="2"/><path d="M6 6v2q0 4 6 4t6-4V6m-6 6v6"/>'
   };
-
-  const articleState = {
-    loading: false,
-    error: "",
-    items: [],
-    els: {
-      listWrap: null,
-      stateBox: null,
-    },
-  };
-
-  const repoState = {
-    loading: false,
-    error: "",
-    items: [],
-    els: {
-      listWrap: null,
-      stateBox: null,
-    },
-  };
-
-  function getRuntime(startDate) {
-    const start = new Date(startDate + "T00:00:00");
-    const now = new Date();
-    const diff = Math.max(0, now.getTime() - start.getTime());
-    const days = Math.floor(diff / (24 * 60 * 60 * 1000));
-    const hours = Math.floor((diff / (60 * 60 * 1000)) % 24);
-    const minutes = Math.floor((diff / (60 * 1000)) % 60);
-    return `${days} 天 ${hours} 小时 ${minutes} 分钟`;
+  function icon(name) {
+    return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round">${icons[name]}</svg>`;
   }
 
-  function escapeHtml(value) {
-    return value
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;")
-      .replaceAll('"', "&quot;")
-      .replaceAll("'", "&#039;");
-  }
-
-  function getRoute() {
-    const raw = (location.hash || "#/").replace(/^#/, "");
-    const [pathPart, queryPart = ""] = raw.split("?");
-    const normalizedPath = pathPart.startsWith("/") ? pathPart : `/${pathPart}`;
-    return {
-      path: normalizedPath || "/",
-      query: new URLSearchParams(queryPart),
-    };
-  }
-
-  function navigateTo(hash) {
-    if (location.hash === hash) {
-      renderRoute();
-      return;
-    }
-    location.hash = hash;
-  }
-
-  function setContentsPath(path) {
-    const query = new URLSearchParams();
-    if (path) query.set("path", path);
-    const queryString = query.toString();
-    navigateTo(`#/contents${queryString ? `?${queryString}` : ""}`);
-  }
-
-  function clearTimers() {
-    if (runtimeTimer !== null) {
-      clearInterval(runtimeTimer);
-      runtimeTimer = null;
-    }
-  }
-
-  function showBootMask() {
-    const mask = document.createElement("div");
-    mask.className = "boot-mask";
-    mask.innerHTML = `
-      <div class="boot-inner">
-        <div class="boot-num-wrap"><span class="boot-num">0</span><span class="boot-unit">%</span></div>
-      </div>
-    `;
-    const numEl = mask.querySelector(".boot-num");
-    let visualValue = 0;
-    let disposed = false;
-
-    const setProgress = (progress) => {
-      if (disposed || !numEl) return;
-      const clamped = Math.max(0, Math.min(1, progress));
-      const target = Math.floor(clamped * 100);
-      visualValue += (target - visualValue) * 0.24;
-      const shown = Math.max(0, Math.min(100, Math.round(visualValue)));
-      numEl.textContent = String(shown);
-    };
-
-    const finish = () => {
-      if (!numEl) return;
-      numEl.textContent = "100";
-      mask.classList.add("is-done");
-    };
-
-    document.body.appendChild(mask);
-    return {
-      setProgress,
-      finish,
-      hide: () => {
-        disposed = true;
-        mask.classList.add("is-out");
-        window.setTimeout(() => {
-          mask.remove();
-        }, 420);
-      },
-    };
-  }
-
-  function playIntroOnce() {
-    if (introInitialized) return false;
-    introInitialized = true;
-
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
-    if (sessionStorage.getItem(INTRO_SESSION_KEY) === "1") return false;
-    sessionStorage.setItem(INTRO_SESSION_KEY, "1");
-
-    const overlay = document.createElement("div");
-    overlay.className = "intro-overlay";
-    overlay.innerHTML = `
-      <div class="intro-beam intro-beam-a"></div>
-      <div class="intro-beam intro-beam-b"></div>
-      <div class="intro-grid"></div>
-      <div class="intro-shell">
-        <div class="intro-topbar-spacer"></div>
-        <div class="intro-main">
-          <div class="intro-center">
-            <p class="intro-kicker">bzfy portfolio</p>
-            <h2 class="intro-logo-word" aria-label="bzfy">
-              <svg class="intro-logo-svg" viewBox="0 0 760 180" role="img" aria-hidden="true">
-                <defs>
-                  <linearGradient id="intro-flow-rainbow" gradientUnits="userSpaceOnUse" x1="170" y1="90" x2="530" y2="90">
-                    <stop offset="0%" stop-color="#00e7ff" />
-                    <stop offset="35%" stop-color="#92ff55" />
-                    <stop offset="68%" stop-color="#ff7a59" />
-                    <stop offset="100%" stop-color="#00e7ff" />
-                    <animateTransform attributeName="gradientTransform" type="rotate" from="0 380 90" to="360 380 90" dur="5.8s" repeatCount="indefinite" />
-                  </linearGradient>
-                </defs>
-                <text class="intro-logo-letter-base" x="170" y="118">b</text>
-                <text class="intro-logo-letter-base" x="280" y="118">z</text>
-                <text class="intro-logo-letter-base" x="390" y="118">f</text>
-                <text class="intro-logo-letter-base" x="476" y="118">y</text>
-
-                <text class="intro-logo-letter-flow intro-letter-1" x="170" y="118">b</text>
-                <text class="intro-logo-letter-flow intro-letter-2" x="280" y="118">z</text>
-                <text class="intro-logo-letter-flow intro-letter-3" x="390" y="118">f</text>
-                <text class="intro-logo-letter-flow intro-letter-4" x="476" y="118">y</text>
-              </svg>
-            </h2>
-          </div>
+  const labels = {home:"首页", articles:"文章", repository:"项目", contents:"目录"};
+  function page(view, body, title) {
+    document.title = title ? title + " · bzfy" : view === "home" ? "bzfy · 个人博客" : labels[view] + " · bzfy";
+    app.innerHTML = `
+      <a class="skip" href="#main">跳到正文</a>
+      <header class="wrap header">
+        <a class="logo" aria-label="bzfy 首页" href="#/">
+          <svg viewBox="0 0 40 32" aria-hidden="true">
+            <circle cx="28" cy="10" r="8" fill="var(--sun)"/>
+            <path d="M0 29 15 4 30 29H0ZM25 16l3-5 11 18h-6Z" fill="currentColor"/>
+          </svg>bzfy
+        </a>
+        <nav aria-label="主导航">${Object.entries(labels).map(([key,label]) =>
+          `<a href="#/${key === "home" ? "" : key}" ${view === key ? 'aria-current="page"' : ""}>${label}</a>`).join("")}
+        </nav>
+        <div class="tools">
+          <a href="${profile}" ${external} title="GitHub" aria-label="GitHub">${icon("github")}</a>
+          <button id="theme" type="button"></button>
         </div>
-        <div class="intro-footer-spacer"></div>
-      </div>
-      <div class="intro-shutter intro-shutter-top"></div>
-      <div class="intro-shutter intro-shutter-bottom"></div>
-    `;
+      </header>
+      <main id="main" tabindex="-1" class="wrap ${view}">${body}</main>
+      <footer class="wrap footer"><span>© ${new Date().getFullYear()} bzfy</span>
+        <a class="footer-github" href="${profile}" ${external} aria-label="GitHub">${icon("github")}</a>
+        <a href="./showcase.html" ${external}>CSS 实验室 ${icon("out")}</a>
+        <button type="button" id="top">回到顶部 ${icon("up")}</button>
+      </footer>`;
 
-    document.body.appendChild(overlay);
-    document.body.classList.add("intro-lock");
-
-    // Pre-warm one frame to avoid first-frame composition glitch.
-    window.requestAnimationFrame(() => {
-      overlay.classList.add("is-in");
-    });
-
-    window.setTimeout(() => {
-      overlay.classList.add("is-out");
-      document.body.classList.remove("intro-lock");
-    }, 2920);
-
-    window.setTimeout(() => {
-      overlay.remove();
-    }, 4100);
-    return true;
-  }
-
-  function bindBackgroundMotion() {
-    if (bgMotionBound) return;
-    bgMotionBound = true;
-
+    const theme = document.getElementById("theme");
     const root = document.documentElement;
-    let tx = 50;
-    let ty = 50;
-    let cx = 50;
-    let cy = 50;
-    let rafId = 0;
-
-    const applyPos = (x, y) => {
-      tx = Math.max(0, Math.min(100, (x / window.innerWidth) * 100));
-      ty = Math.max(0, Math.min(100, (y / window.innerHeight) * 100));
+    function syncTheme() {
+      const night = root.dataset.theme === "dark";
+      theme.title = night ? "切换到浅色" : "切换到深色";
+      theme.setAttribute("aria-label", theme.title);
+      theme.innerHTML = icon(night ? "sun" : "moon");
+      window.drawLandscape(document.getElementById("landscape"));
+    }
+    theme.onclick = () => {
+      root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+      try { localStorage.setItem("bzfy-theme", root.dataset.theme); } catch {}
+      syncTheme();
     };
-
-    const tick = () => {
-      cx += (tx - cx) * 0.08;
-      cy += (ty - cy) * 0.08;
-      root.style.setProperty("--mx", cx.toFixed(2));
-      root.style.setProperty("--my", cy.toFixed(2));
-      rafId = window.requestAnimationFrame(tick);
+    syncTheme();
+    app.querySelector(".skip").onclick = event => {
+      event.preventDefault();
+      document.getElementById("main").focus();
     };
+    document.getElementById("top").onclick = () => {
+      window.scrollTo(0, 0);
+      app.querySelector(".logo").focus({preventScroll:true});
+    };
+    window.scrollTo(0,0);
+  }
 
-    window.addEventListener("pointermove", (e) => {
-      applyPos(e.clientX, e.clientY);
-    }, { passive: true });
+  function sectionHeading(title, key) {
+    return `<div class="section-heading"><h2>${title}</h2>
+      <a href="#/${key}">全部${labels[key]} ${icon("right")}</a></div>`;
+  }
 
-    window.addEventListener("touchmove", (e) => {
-      if (!e.touches || e.touches.length === 0) return;
-      const t = e.touches[0];
-      applyPos(t.clientX, t.clientY);
-    }, { passive: true });
+  function articleArt() {
+    // Three projected axes, the mesh of a cube, and a single slice.
+    let lattice = "";
+    for (let i = 0; i <= 4; i++) {
+      const offset = i * 12;
+      lattice += `M${46+offset} ${44-offset/2}l48 24v54M${94+offset} ${20+offset/2}l-48 24v54M46 ${44+i*13.5}l48 24 48-24`;
+    }
+    return `<svg viewBox="0 0 188 140" class="cube" aria-hidden="true">
+      <g fill="none" stroke="currentColor" stroke-width=".8">
+        <path d="M94 5v130M20 111l148-74M20 37l148 74" stroke-dasharray="3 4" opacity=".45"/>
+        <path d="M46 98l48-24 48 24M94 20v54" stroke-dasharray="3 3"/>
+        <path d="M58 38l48 24v54L58 92Z" fill="var(--sun)" stroke="none"/>
+        <path d="${lattice}" opacity=".7"/>
+        <path d="M46 44l48-24 48 24v54l-48 24-48-24Z M46 44l48 24 48-24M94 68v54" stroke-width="1.45"/>
+      </g></svg>`;
+  }
 
-    if (!rafId) {
-      rafId = window.requestAnimationFrame(tick);
+  function articleEntry() {
+    return `<a class="article-entry" href="${articleHash}">
+      <div>
+        <div class="meta"><span>图形学</span><time datetime="${post.date}">${post.date.replaceAll("-", ".")}</time><span>约 10 分钟</span></div>
+        <h3 lang="en">${esc(post.title)} ${icon("right")}</h3>
+        <p>游戏开发者为什么选择 OpenGL？David Rosen 从跨平台和开放标准谈起。</p>
+      </div>${articleArt()}
+    </a>`;
+  }
+
+  function projectArt(name) {
+    let shapes = "";
+    if (name === "noise") {
+      for(let row=0; row<7; row++) for(let col=0; col<7; col++) {
+        const d = Math.hypot(row-3,col-3);
+        shapes += `<circle cx="${4+col*6}" cy="${4+row*6}" r="${Math.max(.65,3.25-d*.7)}" fill="${d<1.5 ? "var(--sun)" : "currentColor"}"/>`;
+      }
+    } else if (name === "path") {
+      shapes = '<path d="M4 4h16v8H4v28h16v-9h-7v-9h17V4h10v35" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="40" cy="40" r="4" fill="var(--sun)"/>';
+    } else {
+      shapes = '<path d="M4 4h36v36H4ZM4 16h36M4 28h36M16 4v36M28 4v36" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M4 4h12v12H4Zm24 24h12v12H28Z" fill="currentColor"/><path d="M16 16h12v12H16Z" fill="var(--sun)"/>';
+    }
+    return `<svg class="project-art" viewBox="0 0 44 44" aria-hidden="true">${shapes}</svg>`;
+  }
+
+  function home() {
+    page("home", `
+      <section class="hero" aria-labelledby="name">
+        <div class="intro">
+          <p class="hello">你好，我是</p>
+          <h1 id="name">bzfy<span>.</span></h1>
+        </div>
+        <figure>
+          <canvas id="landscape" width="1860" height="1026" role="img"></canvas>
+          <button id="shuffle" type="button" aria-label="换一幅山景" title="换一幅山景">${icon("shuffle")}</button>
+        </figure>
+      </section>
+      <section>${sectionHeading("文章收藏","articles")}${articleEntry()}</section>
+      <section class="selected">${sectionHeading("项目选集","repository")}
+        <div class="projects">${featured.map(item => `
+          <a href="${profile}/${item.name}" ${external}>
+            ${projectArt(item.glyph)}
+            <h3>${item.name} ${icon("out")}</h3>
+            <p>${item.description}</p>
+          </a>`).join("")}</div>
+      </section>`);
+    document.getElementById("shuffle").onclick = () => window.drawLandscape(document.getElementById("landscape"),true);
+  }
+
+
+  const cache = new Map();
+  async function load(url, fallback, signal) {
+    if (cache.has(url)) return {data:cache.get(url)};
+    try {
+      const response = await fetch(url,{signal:AbortSignal.any([signal, AbortSignal.timeout(7000)])});
+      if (!response.ok) throw new Error("API " + response.status);
+      const data = await response.json();
+      if (!Array.isArray(data)) throw new Error("Unexpected result");
+      cache.set(url, data);
+      return {data};
+    } catch {
+      return {data:fallback, offline:true};
     }
   }
 
-  function layoutHtml(active, content) {
-    return `
-      <div class="shell">
-        <header class="topbar">
-          <a class="brand" href="#/" data-nav="home-link">bzfy</a>
-          <div class="nav-actions">
-            <button class="contents-btn ${active === "contents" ? "active" : ""}" type="button" data-nav="contents">Contents</button>
-            <button class="contents-btn ${active === "repository" ? "active" : ""}" type="button" data-nav="repository">Repository</button>
-            <button class="contents-btn ${active === "articles" ? "active" : ""}" type="button" data-nav="articles">Articles</button>
+  const listURL = path => api + "/repos/" + owner + "/" + repo + "/contents" + (path ? "/" + encode(path) : "") + "?ref=" + branch;
+  const breadcrumb = path => "#/contents" + (path ? "?path=" + encodeURIComponent(path) : "");
+  const sourceURL = path => profile + "/" + repo + "/blob/" + branch + "/" + encode(path);
+  const readURL = path => "#/read?path=" + encodeURIComponent(path);
+
+  function heading(title, description) {
+    return `<header class="page-heading"><h1>${title}</h1><p>${description}</p></header>`;
+  }
+  function notice(text) {
+    return `<p class="notice">${text}<button type="button" data-retry>重新加载</button></p>`;
+  }
+  const loading = '<p class="notice" role="status">正在读取…</p>';
+
+  async function articles(signal) {
+    page("articles", heading("文章","读过、收藏，想再翻一遍的文章。") +
+      '<div id="entries">' + articleEntry() + '</div><div id="message" role="status"></div>');
+    const {data, offline} = await load(listURL("articles"), [], signal);
+    if (signal.aborted) return;
+    const more = data.filter(item => item.type === "file" && /\.md$/i.test(item.path) && item.path !== post.path);
+    document.getElementById("entries").insertAdjacentHTML("beforeend",more.map(({path}) =>
+      `<a class="entry" href="${readURL(path)}"><h3>${esc(getTitle(path))}</h3>${icon("right")}</a>`).join(""));
+    if (offline) document.getElementById("message").innerHTML = notice("暂时无法同步文章列表，已显示本地收藏。");
+  }
+
+  async function read(path, signal) {
+    if (!/^articles\/[^/]+\.md$/i.test(path) || !validPath(path)) {
+      location.replace("#/articles");
+      return;
+    }
+    const special = path === post.path;
+    const title = special ? post.title : getTitle(path);
+    const credits = special ? `
+      <span>${esc(post.author)}</span><time datetime="${post.date}">${post.date}</time>
+      <a href="${esc(post.source)}" ${external}>原文 ${icon("out")}</a>
+      <a href="${esc(post.translation)}" ${external}>中文译文 ${icon("out")}</a>`
+      : `<a href="${sourceURL(path)}" ${external}>GitHub 原文 ${icon("out")}</a>`;
+    page("articles", `<article class="reader">
+        <a href="#/articles" class="back">${icon("back")} 全部文章</a>
+        <h1 ${special ? 'lang="en"' : ""}>${esc(title)}</h1>
+        <div class="credits">${credits}</div>
+        <div class="prose" ${special ? 'lang="en"' : ""}>${special ? window.blogReader.render(post.markdown) : loading}</div>
+      </article>`, title);
+    if (special) return;
+    const body = document.querySelector(".prose");
+    try {
+      const response = await fetch("https://raw.githubusercontent.com/" + owner + "/" + repo + "/" + branch + "/" + encode(path),
+        {signal:AbortSignal.any([signal,AbortSignal.timeout(9000)])});
+      if (!response.ok) throw new Error("Article unavailable");
+      body.innerHTML = window.blogReader.render(await response.text());
+    } catch {
+      if (!signal.aborted) body.innerHTML = notice("文章加载失败。");
+    }
+  }
+
+  function searchBox(text) {
+    return `<label class="search">${icon("search")}
+      <input type="search" id="keywordInput" autocomplete="off" placeholder="${text}" aria-label="${text}"></label>`;
+  }
+  function attachFilter(items, draw, empty) {
+    const input = document.getElementById("keywordInput");
+    const output = document.getElementById("listing");
+    function filter() {
+      const key = input.value.trim().toLowerCase();
+      const hits = items.filter(row => row.name.toLowerCase().includes(key));
+      output.innerHTML = hits.length ? hits.map(draw).join("") :
+        `<p role="status" class="notice">${key ? "没有匹配的结果。" : empty}</p>`;
+    }
+    input.oninput = filter;
+    filter();
+  }
+
+  async function projects(signal) {
+    page("repository", heading("项目","机器学习实验、编程练习和小工具。") +
+      `<div class="toolbar"><a href="${profile}" ${external}>GitHub / bzfy ${icon("out")}</a>${searchBox("搜索项目")}</div>
+      <div id="message" role="status"></div><div id="listing">${loading}</div>`);
+    const {data, offline} = await load(api + "/users/" + owner + "/repos?sort=updated&per_page=100", featured, signal);
+    if (signal.aborted) return;
+    if (offline) document.getElementById("message").innerHTML = notice("暂时无法连接 GitHub，已显示精选项目。");
+    attachFilter(data, item => {
+      const details = featured.find(project => project.name === item.name);
+      const description = item.description || details?.description;
+      return `<a class="entry" href="${profile}/${encodeURIComponent(item.name)}" ${external}>
+        <div>
+          <h3>${esc(item.name)}</h3>
+          ${description ? `<p>${esc(description)}</p>` : ""}
+          <div class="repo-meta">
+            ${item.language ? `<span>${esc(item.language)}</span>` : ""}
+            ${item.fork ? "<span>Fork</span>" : ""}
+            ${item.updated_at ? `<time>${esc(item.updated_at.slice(0,10))}</time>
+              <span aria-label="Stars">${icon("star")} ${esc(item.stargazers_count)}</span>
+              <span aria-label="Forks">${icon("fork")} ${esc(item.forks_count)}</span>` : ""}
           </div>
-        </header>
-        ${content}
-      </div>
-    `;
+        </div>${icon("out")}</a>`;
+    }, "还没有公开项目。");
   }
 
-  function bindTopNav() {
-    const brand = app.querySelector('[data-nav="home-link"]');
-    if (brand) {
-      brand.addEventListener("click", (e) => {
-        e.preventDefault();
-        navigateTo("#/");
-      });
+  function localListing(path) {
+    const prefix = path ? path + "/" : "";
+    const items = new Map();
+    for (const file of offlineFiles) {
+      if (!file.startsWith(prefix)) continue;
+      const [name, child] = file.slice(prefix.length).split("/");
+      items.set(name, {name, path:prefix + name, type:child ? "dir" : "file"});
     }
-
-    const contentsBtn = app.querySelector('[data-nav="contents"]');
-    if (contentsBtn) {
-      contentsBtn.addEventListener("click", () => {
-        contentsState.keyword = "";
-        setContentsPath("");
-      });
-    }
-
-    const articleBtn = app.querySelector('[data-nav="articles"]');
-    if (articleBtn) {
-      articleBtn.addEventListener("click", () => {
-        navigateTo("#/articles");
-      });
-    }
-
-    const repoBtn = app.querySelector('[data-nav="repository"]');
-    if (repoBtn) {
-      repoBtn.addEventListener("click", () => {
-        navigateTo("#/repository");
-      });
-    }
+    return [...items.values()];
   }
 
-  function renderHome() {
-    clearTimers();
-    activeView = "home";
-
-    app.innerHTML = layoutHtml(
-      "home",
-      `
-      <main class="home-main">
-        <h1 class="logo-word" aria-label="bzfy">
-          <svg class="logo-svg" viewBox="0 0 760 180" role="img" aria-hidden="true">
-            <defs>
-              <linearGradient id="flow-rainbow" gradientUnits="userSpaceOnUse" x1="170" y1="90" x2="530" y2="90">
-                <stop offset="0%" stop-color="#00e7ff" />
-                <stop offset="35%" stop-color="#92ff55" />
-                <stop offset="68%" stop-color="#ff7a59" />
-                <stop offset="100%" stop-color="#00e7ff" />
-                <animateTransform attributeName="gradientTransform" type="rotate" from="0 380 90" to="360 380 90" dur="4.2s" repeatCount="indefinite" />
-              </linearGradient>
-            </defs>
-            <text class="logo-letter-base" x="170" y="118">b</text>
-            <text class="logo-letter-base" x="280" y="118">z</text>
-            <text class="logo-letter-base" x="390" y="118">f</text>
-            <text class="logo-letter-base" x="476" y="118">y</text>
-
-            <text class="logo-letter-flow letter-1" x="170" y="118">b</text>
-            <text class="logo-letter-flow letter-2" x="280" y="118">z</text>
-            <text class="logo-letter-flow letter-3" x="390" y="118">f</text>
-            <text class="logo-letter-flow letter-4" x="476" y="118">y</text>
-          </svg>
-        </h1>
-      </main>
-      <footer class="site-footer">
-        <span id="runtimeText">运行时间：${escapeHtml(getRuntime(START_DATE))}</span>
-      </footer>
-      `
-    );
-
-    bindTopNav();
-
-    const runtimeText = document.getElementById("runtimeText");
-    runtimeTimer = window.setInterval(() => {
-      if (runtimeText) runtimeText.textContent = `运行时间：${getRuntime(START_DATE)}`;
-    }, 60000);
+  async function directory(path, signal) {
+    const parts = path ? path.split("/") : [];
+    const parents = ["根目录",...parts].map((name,index) =>
+      `<a href="${breadcrumb(parts.slice(0,index).join("/"))}">${esc(name)}</a>`).join("<span>/</span>");
+    page("contents", heading("站点目录", "浏览博客的源文件与文件夹。") +
+      `<div class="toolbar"><div class="breadcrumb">${parts.length ? `<a title="上一级" aria-label="上一级" href="${breadcrumb(parts.slice(0,-1).join("/"))}">${icon("back")}</a>` : ""}${parents}</div>
+      ${searchBox("搜索当前目录")}</div>
+      <div id="message" role="status"></div><div id="listing">${loading}</div>`);
+    const {data, offline} = await load(listURL(path),localListing(path),signal);
+    if (signal.aborted) return;
+    if (offline) document.getElementById("message").innerHTML = notice("暂时无法连接 GitHub，已显示本地目录索引。");
+    const rows = [...data].sort((a,b) => Number(b.type==="dir") - Number(a.type==="dir") || a.name.localeCompare(b.name));
+    attachFilter(rows, item => {
+      const dir = item.type === "dir";
+      const article = /^articles\/[^/]+\.md$/i.test(item.path);
+      const href = dir ? breadcrumb(item.path) : article ? readURL(item.path)
+        : item.path === "index.html" ? "#/" : item.path === "showcase.html" ? "./showcase.html"
+        : offline && location.protocol === "file:" ? "./" + encode(item.path) : sourceURL(item.path);
+      const local = href.startsWith("#");
+      return `<a class="file-row" href="${href}" ${local ? "" : external}>
+        ${icon(dir ? "folder" : "file")}<span>${esc(item.name)}</span>${icon(local ? "right" : "out")}</a>`;
+    }, "此目录暂时没有文件。");
   }
 
-  function getFilteredItems() {
-    const key = contentsState.keyword.toLowerCase();
-    if (!key) return contentsState.items;
-    return contentsState.items.filter((item) => item.name.toLowerCase().includes(key));
-  }
-
-  function goParent() {
-    const parts = contentsState.currentPath.split("/");
-    parts.pop();
-    setContentsPath(parts.join("/"));
-  }
-
-  function openItem(item) {
-    if (item.type === "dir") {
-      setContentsPath(item.path);
-      return;
-    }
-    let relativePath = item.path;
-    if (relativePath.toLowerCase().endsWith(".md")) relativePath = relativePath.slice(0, -3);
-    window.open(`${PAGE_BASE}/${relativePath}`, "_blank", "noopener");
-  }
-
-  function updateContentsDom() {
-    const { pathCurrent, backBtn, listWrap, stateBox } = contentsState.els;
-    if (!pathCurrent || !backBtn || !listWrap || !stateBox) return;
-
-    pathCurrent.textContent = `/${contentsState.currentPath || ""}`;
-    backBtn.style.display = contentsState.currentPath ? "inline-flex" : "none";
-
-    if (contentsState.loading) {
-      stateBox.className = "state-box";
-      stateBox.textContent = "加载目录中...";
-      stateBox.style.display = "block";
-      listWrap.innerHTML = "";
-      return;
-    }
-
-    if (contentsState.error) {
-      stateBox.className = "state-box error";
-      stateBox.textContent = contentsState.error;
-      stateBox.style.display = "block";
-      listWrap.innerHTML = "";
-      return;
-    }
-
-    const filtered = getFilteredItems();
-    if (!filtered.length) {
-      stateBox.className = "state-box";
-      stateBox.textContent = "没有匹配项";
-      stateBox.style.display = "block";
-      listWrap.innerHTML = "";
-      return;
-    }
-
-    stateBox.style.display = "none";
-
-    listWrap.innerHTML = filtered
-      .map(
-        (item, idx) => `
-          <div class="list-item" data-index="${idx}">
-            <span class="icon">${item.type === "dir" ? "📁" : "📄"}</span>
-            <span class="name">${escapeHtml(item.name)}</span>
-            <span class="hint">${item.type === "dir" ? "进入" : "打开"}</span>
-          </div>
-        `
-      )
-      .join("");
-
-    listWrap.querySelectorAll(".list-item").forEach((node) => {
-      node.addEventListener("click", () => {
-        const index = Number(node.getAttribute("data-index"));
-        const item = filtered[index];
-        if (item) openItem(item);
-      });
-    });
-  }
-
-  async function fetchAndDisplay(path) {
-    contentsState.currentPath = path || "";
-    contentsState.loading = true;
-    contentsState.error = "";
-    updateContentsDom();
-
-    const mySeq = ++requestSeq;
-
-    try {
-      const suffix = contentsState.currentPath ? `/${contentsState.currentPath}` : "";
-      const url = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/contents${suffix}?ref=${REPO_BRANCH}`;
-      const resp = await fetch(url);
-      if (!resp.ok) throw new Error(`GitHub API ${resp.status}`);
-      const data = await resp.json();
-      if (mySeq !== requestSeq) return;
-
-      const arr = Array.isArray(data) ? data : [];
-      contentsState.items = arr.sort((a, b) => {
-        if (a.type === "dir" && b.type !== "dir") return -1;
-        if (a.type !== "dir" && b.type === "dir") return 1;
-        return a.name.localeCompare(b.name);
-      });
-    } catch (error) {
-      if (mySeq !== requestSeq) return;
-      contentsState.error = `获取目录失败：${error instanceof Error ? error.message : String(error)}`;
-      contentsState.items = [];
-    } finally {
-      if (mySeq === requestSeq) {
-        contentsState.loading = false;
-        updateContentsDom();
-      }
+  // Abort old requests when the user changes routes. A delayed response
+  // must never replace a different page or steal focus from a search box.
+  let request;
+  function route() {
+    request?.abort();
+    request = new AbortController();
+    const {signal} = request;
+    const [view,query] = location.hash.slice(1).split("?");
+    const path = new URLSearchParams(query).get("path") || "";
+    switch(view) {
+      case "/articles": return articles(signal);
+      case "/repository": return projects(signal);
+      case "/contents": return directory(validPath(path) ? path : "", signal);
+      case "/read": return read(path,signal);
+      default: return home();
     }
   }
-
-  function renderContentsShell() {
-    clearTimers();
-    activeView = "contents";
-
-    app.innerHTML = layoutHtml(
-      "contents",
-      `
-      <section class="view contents-view">
-        <div class="contents-toolbar">
-          <strong>Repository Contents</strong>
-          <input id="keywordInput" type="text" placeholder="搜索文件/文件夹..." />
-        </div>
-
-        <div class="path-bar">
-          <button class="path-btn" id="rootBtn">根目录</button>
-          <button class="path-btn" id="backBtn">返回上级</button>
-          <span class="path-current" id="pathCurrent">/</span>
-        </div>
-
-        <div class="state-box" id="stateBox"></div>
-        <div class="listing" id="listWrap"></div>
-      </section>
-      `
-    );
-
-    bindTopNav();
-
-    contentsState.els.pathCurrent = document.getElementById("pathCurrent");
-    contentsState.els.backBtn = document.getElementById("backBtn");
-    contentsState.els.input = document.getElementById("keywordInput");
-    contentsState.els.listWrap = document.getElementById("listWrap");
-    contentsState.els.stateBox = document.getElementById("stateBox");
-
-    if (contentsState.els.input) {
-      contentsState.els.input.value = contentsState.keyword;
-      contentsState.els.input.addEventListener("input", () => {
-        contentsState.keyword = contentsState.els.input.value;
-        updateContentsDom();
-      });
-      contentsState.els.input.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") {
-          contentsState.keyword = "";
-          contentsState.els.input.value = "";
-          updateContentsDom();
-        }
-      });
-    }
-
-    const rootBtn = document.getElementById("rootBtn");
-    if (rootBtn) rootBtn.addEventListener("click", () => setContentsPath(""));
-
-    if (contentsState.els.backBtn) {
-      contentsState.els.backBtn.addEventListener("click", goParent);
-    }
-  }
-
-  function updateArticlesDom() {
-    const { listWrap, stateBox } = articleState.els;
-    if (!listWrap || !stateBox) return;
-
-    if (articleState.loading) {
-      stateBox.className = "state-box";
-      stateBox.textContent = "加载文章中...";
-      stateBox.style.display = "block";
-      listWrap.innerHTML = "";
-      return;
-    }
-
-    if (articleState.error) {
-      stateBox.className = "state-box error";
-      stateBox.textContent = articleState.error;
-      stateBox.style.display = "block";
-      listWrap.innerHTML = "";
-      return;
-    }
-
-    if (!articleState.items.length) {
-      stateBox.className = "state-box";
-      stateBox.textContent = "暂无文章";
-      stateBox.style.display = "block";
-      listWrap.innerHTML = "";
-      return;
-    }
-
-    stateBox.style.display = "none";
-    listWrap.innerHTML = articleState.items
-      .map((item) => {
-        const cleanTitle = escapeHtml(item.name.replace(/\.md$/i, ""));
-        return `
-          <article class="article-card" data-path="${escapeHtml(item.path)}">
-            <h3>${cleanTitle}</h3>
-            <p>${escapeHtml(item.path)}</p>
-            <button class="path-btn open-article" type="button">打开文章</button>
-          </article>
-        `;
-      })
-      .join("");
-
-    listWrap.querySelectorAll(".article-card").forEach((card) => {
-      card.addEventListener("click", (e) => {
-        if (!(e.target instanceof HTMLElement)) return;
-        if (!e.target.classList.contains("open-article") && e.target.closest(".open-article") === null) {
-          return;
-        }
-        const path = card.getAttribute("data-path");
-        if (!path) return;
-        const relativePath = path.toLowerCase().endsWith(".md") ? path.slice(0, -3) : path;
-        window.open(`${PAGE_BASE}/${relativePath}`, "_blank", "noopener");
-      });
-    });
-  }
-
-  async function fetchArticles() {
-    articleState.loading = true;
-    articleState.error = "";
-    updateArticlesDom();
-
-    const mySeq = ++requestSeq;
-
-    try {
-      const url = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/contents/articles?ref=${REPO_BRANCH}`;
-      const resp = await fetch(url);
-      if (!resp.ok) throw new Error(`GitHub API ${resp.status}`);
-      const data = await resp.json();
-      if (mySeq !== requestSeq) return;
-
-      const arr = Array.isArray(data) ? data : [];
-      articleState.items = arr
-        .filter((item) => item.type === "file" && item.name.toLowerCase().endsWith(".md"))
-        .sort((a, b) => a.name.localeCompare(b.name));
-    } catch (error) {
-      if (mySeq !== requestSeq) return;
-      articleState.error = `获取文章失败：${error instanceof Error ? error.message : String(error)}`;
-      articleState.items = [];
-    } finally {
-      if (mySeq === requestSeq) {
-        articleState.loading = false;
-        updateArticlesDom();
-      }
-    }
-  }
-
-  function renderArticlesShell() {
-    clearTimers();
-    activeView = "articles";
-
-    app.innerHTML = layoutHtml(
-      "articles",
-      `
-      <section class="view contents-view">
-        <div class="contents-toolbar">
-          <strong>Articles</strong>
-          <span class="path-current">/articles</span>
-        </div>
-        <div class="state-box" id="articleStateBox"></div>
-        <div class="article-grid" id="articleListWrap"></div>
-      </section>
-      `
-    );
-
-    bindTopNav();
-
-    articleState.els.stateBox = document.getElementById("articleStateBox");
-    articleState.els.listWrap = document.getElementById("articleListWrap");
-  }
-
-  function updateReposDom() {
-    const { listWrap, stateBox } = repoState.els;
-    if (!listWrap || !stateBox) return;
-
-    if (repoState.loading) {
-      stateBox.className = "state-box";
-      stateBox.textContent = "加载仓库中...";
-      stateBox.style.display = "block";
-      listWrap.innerHTML = "";
-      return;
-    }
-
-    if (repoState.error) {
-      stateBox.className = "state-box error";
-      stateBox.textContent = repoState.error;
-      stateBox.style.display = "block";
-      listWrap.innerHTML = "";
-      return;
-    }
-
-    if (!repoState.items.length) {
-      stateBox.className = "state-box";
-      stateBox.textContent = "暂无仓库";
-      stateBox.style.display = "block";
-      listWrap.innerHTML = "";
-      return;
-    }
-
-    stateBox.style.display = "none";
-    listWrap.innerHTML = repoState.items
-      .map((repo) => {
-        const desc = repo.description ? escapeHtml(repo.description) : "No description";
-        const lang = repo.language ? escapeHtml(repo.language) : "Unknown";
-        const updated = new Date(repo.updated_at).toLocaleDateString("zh-CN");
-        return `
-          <article class="repo-card">
-            <h3>${escapeHtml(repo.name)}</h3>
-            <p>${desc}</p>
-            <div class="repo-meta">
-              <span>${lang}</span>
-              <span>⭐ ${repo.stargazers_count}</span>
-              <span>🍴 ${repo.forks_count}</span>
-              <span>${updated}</span>
-            </div>
-            <a class="path-btn repo-link" href="${escapeHtml(repo.html_url)}" target="_blank" rel="noopener">打开仓库</a>
-          </article>
-        `;
-      })
-      .join("");
-
-    listWrap.querySelectorAll(".repo-card").forEach((card) => {
-      const reset = () => {
-        card.style.transform = "";
-      };
-
-      card.addEventListener("mousemove", (e) => {
-        const rect = card.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
-        const rx = ((y / rect.height) - 0.5) * -2;
-        const ry = ((x / rect.width) - 0.5) * 2;
-        card.style.transform = `perspective(900px) rotateX(${rx}deg) rotateY(${ry}deg) translateY(-0.5px)`;
-      });
-
-      card.addEventListener("mouseleave", reset);
-      card.addEventListener("blur", reset);
-    });
-  }
-
-  async function fetchRepos() {
-    repoState.loading = true;
-    repoState.error = "";
-    updateReposDom();
-
-    const mySeq = ++requestSeq;
-    try {
-      const url = `https://api.github.com/users/${REPO_OWNER}/repos?sort=updated&per_page=100`;
-      const resp = await fetch(url);
-      if (!resp.ok) throw new Error(`GitHub API ${resp.status}`);
-      const data = await resp.json();
-      if (mySeq !== requestSeq) return;
-      const arr = Array.isArray(data) ? data : [];
-      repoState.items = arr.sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
-    } catch (error) {
-      if (mySeq !== requestSeq) return;
-      repoState.error = `获取仓库失败：${error instanceof Error ? error.message : String(error)}`;
-      repoState.items = [];
-    } finally {
-      if (mySeq === requestSeq) {
-        repoState.loading = false;
-        updateReposDom();
-      }
-    }
-  }
-
-  function renderRepositoryShell() {
-    clearTimers();
-    activeView = "repository";
-
-    app.innerHTML = layoutHtml(
-      "repository",
-      `
-      <section class="view contents-view">
-        <div class="contents-toolbar">
-          <strong>Repository</strong>
-          <a class="path-current" href="https://github.com/${REPO_OWNER}" target="_blank" rel="noopener">@${REPO_OWNER}</a>
-        </div>
-        <div class="state-box" id="repoStateBox"></div>
-        <div class="repo-grid" id="repoListWrap"></div>
-      </section>
-      `
-    );
-
-    bindTopNav();
-
-    repoState.els.stateBox = document.getElementById("repoStateBox");
-    repoState.els.listWrap = document.getElementById("repoListWrap");
-  }
-
-  function renderRoute() {
-    const route = getRoute();
-
-    if (route.path === "/contents") {
-      if (activeView !== "contents") {
-        renderContentsShell();
-      }
-      const path = (route.query.get("path") || "").trim();
-      void fetchAndDisplay(path);
-      return;
-    }
-
-    if (route.path === "/articles") {
-      if (activeView !== "articles") {
-        renderArticlesShell();
-      }
-      void fetchArticles();
-      return;
-    }
-
-    if (route.path === "/repository") {
-      if (activeView !== "repository") {
-        renderRepositoryShell();
-      }
-      void fetchRepos();
-      return;
-    }
-
-    if (route.path !== "/") {
-      navigateTo("#/");
-      return;
-    }
-
-    renderHome();
-  }
-
-  window.addEventListener("hashchange", renderRoute);
-  bindBackgroundMotion();
-  renderRoute();
-
-  const skipBoot = sessionStorage.getItem(BOOT_SESSION_KEY) === "1";
-  if (skipBoot) {
-    playIntroOnce();
-  } else {
-    const bootStart = performance.now();
-    const boot = showBootMask();
-
-    const animateBoot = () => {
-      const elapsed = performance.now() - bootStart;
-      const progress = Math.min(1, elapsed / BOOT_MIN_MS);
-      boot.setProgress(progress);
-      if (progress < 1) {
-        window.requestAnimationFrame(animateBoot);
-        return;
-      }
-
-      sessionStorage.setItem(BOOT_SESSION_KEY, "1");
-      playIntroOnce();
-      boot.finish();
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => boot.hide());
-      });
-    };
-
-    window.requestAnimationFrame(animateBoot);
-  }
+  app.addEventListener("click", event => {
+    if (event.target.closest("[data-retry]")) route();
+  });
+  window.addEventListener("hashchange", route);
+  route();
 })();
-
-
